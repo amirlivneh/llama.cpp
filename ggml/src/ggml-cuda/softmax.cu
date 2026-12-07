@@ -142,9 +142,12 @@ static __global__ void soft_max_f32(
     }
 }
 
-#define CUDA_SOFT_MAX_SHORT_NCOLS 8
+// rows of up to CUDA_SOFT_MAX_SHORT_NCOLS columns use one thread per row instead of one block per row
+// rows longer than CUDA_SOFT_MAX_SHORT_NCOLS_ANY_ROWS use it only when there are enough rows to fill the GPU
+#define CUDA_SOFT_MAX_SHORT_NCOLS          16
+#define CUDA_SOFT_MAX_SHORT_NCOLS_ANY_ROWS 8
 
-template <typename T>
+template <int max_ncols, typename T>
 static __global__ void soft_max_f32_short(
         const float * x, const T * mask, const float * sinks, float * dst, const soft_max_params p,
         const uint3 ne01_fdv, const uint3 ne02_fdv, const uint3 ne12_fdv, const uint3 ne13_fdv) {
@@ -169,11 +172,11 @@ static __global__ void soft_max_f32_short(
 
     const float slope = get_alibi_slope(p.max_bias, i02, p.n_head_log2, p.m0, p.m1);
 
-    float vals[CUDA_SOFT_MAX_SHORT_NCOLS];
+    float vals[max_ncols];
     float max_val = sinks ? sinks[i02] : -INFINITY;
 
 #pragma unroll
-    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
+    for (int col = 0; col < max_ncols; ++col) {
         if (col < ncols) {
             vals[col] = x[col]*p.scale + (mask ? slope*t2f32(mask[col]) : 0.0f);
             max_val = max(max_val, vals[col]);
@@ -183,7 +186,7 @@ static __global__ void soft_max_f32_short(
     float sum = sinks ? expf(sinks[i02] - max_val) : 0.0f;
 
 #pragma unroll
-    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
+    for (int col = 0; col < max_ncols; ++col) {
         if (col < ncols) {
             vals[col] = expf(vals[col] - max_val);
             sum += vals[col];
@@ -193,7 +196,7 @@ static __global__ void soft_max_f32_short(
     const float inv_sum = 1.0f / sum;
 
 #pragma unroll
-    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
+    for (int col = 0; col < max_ncols; ++col) {
         if (col < ncols) {
             dst[col] = vals[col]*inv_sum;
         }
@@ -450,12 +453,25 @@ static void soft_max_f32_cuda(const float *                                x,
     int nth = WARP_SIZE;
     const int64_t ncols_x = params.ncols;
 
-    if (ncols_x <= CUDA_SOFT_MAX_SHORT_NCOLS && params.nrows_x <= INT_MAX) {
+    const int    id    = ggml_cuda_get_device();
+    const size_t smpbo = ggml_cuda_info().devices[id].smpbo;
+
+    const bool short_rows = ncols_x <= CUDA_SOFT_MAX_SHORT_NCOLS_ANY_ROWS ||
+        (ncols_x <= CUDA_SOFT_MAX_SHORT_NCOLS && params.nrows_x >= CUDA_SHORT_ROWS_MIN_ROWS_PER_SM*ggml_cuda_info().devices[id].nsm);
+
+    if (short_rows && params.nrows_x <= INT_MAX) {
         const uint3 ne01_fdv = init_fastdiv_values(params.ne01);
         const uint3 ne02_fdv = init_fastdiv_values(params.ne02);
         const uint3 ne12_fdv = init_fastdiv_values(params.ne12);
         const uint3 ne13_fdv = init_fastdiv_values(params.ne13);
-        soft_max_f32_short<<<(params.nrows_x + 255) / 256, 256, 0, stream>>>(x, mask, sinks, dst, params, ne01_fdv, ne02_fdv, ne12_fdv, ne13_fdv);
+        const int nblocks = (params.nrows_x + 255) / 256;
+        if (ncols_x <= CUDA_SOFT_MAX_SHORT_NCOLS_ANY_ROWS) {
+            soft_max_f32_short<CUDA_SOFT_MAX_SHORT_NCOLS_ANY_ROWS><<<nblocks, 256, 0, stream>>>(
+                x, mask, sinks, dst, params, ne01_fdv, ne02_fdv, ne12_fdv, ne13_fdv);
+        } else {
+            soft_max_f32_short<CUDA_SOFT_MAX_SHORT_NCOLS><<<nblocks, 256, 0, stream>>>(
+                x, mask, sinks, dst, params, ne01_fdv, ne02_fdv, ne12_fdv, ne13_fdv);
+        }
         return;
     }
 
@@ -464,11 +480,6 @@ static void soft_max_f32_cuda(const float *                                x,
     const dim3 block_nums(params.ne01, params.ne02, params.ne03);
     const size_t nbytes_shared = (GGML_PAD(ncols_x, WARP_SIZE) + WARP_SIZE)*sizeof(float);
     static_assert(CUDA_SOFT_MAX_BLOCK_SIZE == 1024, "These values need to be adjusted.");
-
-
-    const int id       = ggml_cuda_get_device();
-    const size_t smpbo = ggml_cuda_info().devices[id].smpbo;
-
 
     if (nbytes_shared <= smpbo) {
         launch_soft_max_kernels<32, 64, 128, 256, 512, 1024, 2048, 4096>(x, mask, sinks, dst, params, stream, block_dims, block_nums, nbytes_shared);

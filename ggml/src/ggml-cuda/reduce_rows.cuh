@@ -33,7 +33,15 @@ static __device__ __forceinline__ float reduce_row_f32(const float * x, const in
     return sum;
 }
 
-#define CUDA_REDUCE_ROWS_SHORT_NCOLS 8
+// rows of up to CUDA_REDUCE_ROWS_SHORT_NCOLS columns use one thread per row instead of one block per row
+// rows longer than CUDA_REDUCE_ROWS_SHORT_NCOLS_ANY_ROWS use it only when there are enough rows to fill the GPU
+#define CUDA_REDUCE_ROWS_SHORT_NCOLS          32
+#define CUDA_REDUCE_ROWS_SHORT_NCOLS_ANY_ROWS 8
+
+static inline bool reduce_rows_use_short(const int64_t ncols, const int64_t nrows, const int nsm) {
+    return ncols <= CUDA_REDUCE_ROWS_SHORT_NCOLS_ANY_ROWS ||
+        (ncols <= CUDA_REDUCE_ROWS_SHORT_NCOLS && nrows >= CUDA_SHORT_ROWS_MIN_ROWS_PER_SM*nsm);
+}
 
 template <bool norm>
 static __global__ void reduce_rows_f32_short(const float * x_ptr, float * dst_ptr, const int ncols, const int64_t nrows) {

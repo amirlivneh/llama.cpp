@@ -14750,6 +14750,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     }
     test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {4, 37, 2, 3}, true, true, GGML_TYPE_F16, {2, 3}, 0.1f, 8.0f));
     test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {4, 300000, 1, 1}, false, false, GGML_TYPE_F32, {1, 1}, 1.0f, 0.0f));
+    // rows of 9..16 only take the one-thread-per-row path when there are many of them (CUDA_SHORT_ROWS_MIN_ROWS_PER_SM)
+    for (int64_t ne0 : {9, 12, 16, 17}) {
+        for (bool mask : {false, true}) {
+            for (bool sinks : {false, true}) {
+                for (float max_bias : {0.0f, 8.0f}) {
+                    if (!mask && max_bias > 0.0f) continue;
+                    test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {ne0, 512, 8, 8}, mask, sinks, GGML_TYPE_F16, {1, 1}, 0.1f, max_bias));
+                }
+            }
+        }
+    }
     for (bool mask : {false, true}) {
         for (bool sinks : {false, true}) {
             for (float max_bias : {0.0f, 8.0f}) {
@@ -15149,6 +15160,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 4, 37, 2, 3 }));
     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 8, 37, 2, 3 }));
     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 4, 300000, 1, 1 }));
+    for (int64_t ne0 : {9, 16, 31, 32, 33}) {
+        test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { ne0, 300000, 1, 1 }));
+        test_cases.emplace_back(new test_mean(GGML_TYPE_F32, { ne0, 300000, 1, 1 }));
+    }
+    test_cases.emplace_back(new test_mean(GGML_TYPE_F32, { 4, 300000, 1, 1 }));
     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 17, 65537, 1, 1 }));
     test_cases.emplace_back(new test_group_norm(GGML_TYPE_F32, {64, 64, 320, 1}));
     test_cases.emplace_back(new test_group_norm(GGML_TYPE_F32, {9, 9, 1280, 1}));
@@ -16375,6 +16391,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {64, 64, 20, 1}, false, false, GGML_TYPE_F32, {1, 1}, 1.0f, 0.0f));
     test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {77, 64, 20, 1}, false, false, GGML_TYPE_F32, {1, 1}, 1.0f, 0.0f));
     test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {16, 65537, 1, 1}));
+    for (int64_t ne0 : {9, 12}) {
+        test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {ne0, 65537, 1, 1}));
+    }
 
 
     for (int64_t n : {256, 1024}) {
@@ -16653,6 +16672,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     test_cases.emplace_back(new test_mean(GGML_TYPE_F32, {256, 256, 3, 1}));
     test_cases.emplace_back(new test_mean(GGML_TYPE_F32, {512, 1, 1, 1}));
     test_cases.emplace_back(new test_mean(GGML_TYPE_F32, {281, 1536, 1, 1}));
+    for (int64_t ne0 : {16, 32}) {
+        test_cases.emplace_back(new test_mean(GGML_TYPE_F32, {ne0, 65537, 1, 1}));
+        test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, {ne0, 65537, 1, 1}));
+    }
 
 
     for (int n_token : {1, 512}) {

@@ -44,6 +44,10 @@
 #define STRINGIZE(...) STRINGIZE_IMPL(__VA_ARGS__)
 
 #define WARP_SIZE 32
+
+// one-thread-per-row kernels (soft_max, sum_rows, mean) need this many rows per SM to beat one block per row on rows longer than a few columns
+#define CUDA_SHORT_ROWS_MIN_ROWS_PER_SM 128
+
 #define CUDART_HMAX   11070 // CUDA 11.7, min. ver. for which __hmax and __hmax2 are known to work (may be higher than needed)
 #define CUDART_HMASK  12000 // CUDA 12.0, min. ver. for half2 -> uint mask comparisons
 

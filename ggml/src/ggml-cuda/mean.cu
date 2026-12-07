@@ -58,10 +58,18 @@ void ggml_cuda_op_mean(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     }
 #endif // GGML_CUDA_USE_CUB
 
-    const dim3 block_nums(nrows, 1, 1);
-
     const int id  = ggml_cuda_get_device();
     const int nsm = ggml_cuda_info().devices[id].nsm;
+
+    if (ggml_is_contiguous(src0) && reduce_rows_use_short(ncols, nrows, nsm)) {
+        const dim3 block_dims(256, 1, 1);
+        const dim3 block_nums_short((nrows + 255) / 256, 1, 1);
+        const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums_short, block_dims, 0, stream);
+        ggml_cuda_kernel_launch(reduce_rows_f32_short</*norm=*/true>, launch_params, src0_d, dst_d, (int) ncols, nrows);
+        return;
+    }
+
+    const dim3 block_nums(nrows, 1, 1);
 
     // Heuristic for block size selection to optimize occupancy.
     // See discussion in: https://github.com/ggml-org/llama.cpp/pull/15132
