@@ -2269,6 +2269,27 @@ struct test_unary_elu_small : public test_unary {
     }
 };
 
+struct test_unary_expm1_small : public test_unary {
+    const float max;
+    test_unary_expm1_small(float max, std::array<int64_t, 4> ne_a = {128, 2, 2, 2})
+        : test_unary(GGML_UNARY_OP_EXPM1, GGML_TYPE_F32, ne_a), max(max) {}
+
+    std::string vars() override {
+        return test_unary::vars() + "," + VAR_TO_STR(max);
+    }
+
+    // the base step of 15 is far larger than the input range
+    float grad_eps() override {
+        return 1e-2f;
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
+            init_tensor_uniform(t, -max, max);
+        }
+    }
+};
+
 // GGML_OP_GLU
 struct test_glu : public test_case {
     const ggml_glu_op op;
@@ -12291,6 +12312,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_unary_softplus_neg());
     test_cases.emplace_back(new test_unary_elu_small(-1e-5f));
     test_cases.emplace_back(new test_unary_elu_small(-1.0f));
+    test_cases.emplace_back(new test_unary_expm1_small(1e-5f));
+    test_cases.emplace_back(new test_unary_expm1_small(1e-3f));
+    test_cases.emplace_back(new test_unary_expm1_small(1e-3f, {127, 3, 1, 1}));
     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
         for (int v : {0, 1}) {
             for (int op = 0; op < GGML_UNARY_OP_COUNT; op++) {
